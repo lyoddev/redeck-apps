@@ -1,2 +1,2 @@
 # PyGObject (GTK4 + libadwaita) ставится из apt, а не из pip — см. README.md
-yt-dlp>=2024.8.6
+# yt-dlp сюда не нужен: приложение само скачивает бинарник (см. updater.py)

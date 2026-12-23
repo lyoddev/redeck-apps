@@ -53,11 +53,12 @@ write_shortcut() {
 Type=Application
 Name=$NAME
 Comment=${COMMENT:-}
-Exec=$BIN/$id
+Exec=$BIN/$id${EXEC_ARGS:+ $EXEC_ARGS}
 Icon=$icon_name
 Terminal=false
 Categories=${CATEGORY:-Utility;}
 ${WMCLASS:+StartupWMClass=$WMCLASS}
+${MIMETYPES:+MimeType=$MIMETYPES}
 EOF
   if [ "${AUTOSTART:-0}" = "1" ]; then
     mkdir -p "$HOME/.config/autostart"
@@ -149,6 +150,11 @@ install_app() {
     "$ROOT/$id/venv/bin/pip" install --upgrade pip
     if [ -f "$ROOT/$id/requirements.txt" ]; then
       "$ROOT/$id/venv/bin/pip" install -r "$ROOT/$id/requirements.txt"
+    fi
+    if [ -n "${PIP_FIRST:-}" ]; then
+      # то, что надо поставить раньше остального (например лёгкий torch без пакетов Nvidia)
+      # shellcheck disable=SC2086
+      "$ROOT/$id/venv/bin/pip" install $PIP_FIRST
     fi
     if [ -n "${PIP:-}" ]; then
       # shellcheck disable=SC2086
