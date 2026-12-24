@@ -46,7 +46,6 @@ class App(Gtk.Window):
         self.view.connect("load-changed", self.on_load)
         self.view.load_uri("file://" + os.path.join(HERE, "re_shot.html"))
         self.add(self.view)
-        self.connect("destroy", Gtk.main_quit)
 
     def js(self, code):
         self.view.run_javascript(code, None, None, None)
@@ -85,6 +84,17 @@ class App(Gtk.Window):
             self.js("toast(%s)" % json.dumps("Ошибка: %s" % e, ensure_ascii=False))
 
 
+def activate(app):
+    """Второй запуск не открывает второе окно, а поднимает первое."""
+    win = app.get_active_window()
+    if not win:
+        win = App()
+        app.add_window(win)
+        win.show_all()
+    win.present()
+
+
 if __name__ == "__main__":
-    App().show_all()
-    Gtk.main()
+    application = Gtk.Application(application_id="io.redeck.ReShot")
+    application.connect("activate", activate)
+    sys.exit(application.run([sys.argv[0]]))
