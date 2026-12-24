@@ -21,6 +21,8 @@ if _ARGOS_LOCAL.is_dir():
     os.environ.setdefault("ARGOS_TRANSLATE_PACKAGES_DIR", str(_ARGOS_LOCAL))
 
 SAMPLE_RATE = 16000
+# та же модель, что в Re Voice: берём уже скачанную, второй раз не качаем
+PARAKEET = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
 PROMPT = "Привет. Это расшифровка, с нормальными запятыми и точками."
 
 AUDIO_EXT = {".wav", ".mp3", ".m4a", ".ogg", ".opus", ".flac", ".aac", ".wma",
@@ -32,6 +34,7 @@ LANG_NAMES = {"ru": "русский", "en": "English", "de": "Deutsch"}
 TARGETS = {"ru": "en", "en": "ru", "de": "ru"}
 TARGET_CHOICES = (("auto", "Авто (по записи)"), ("ru", "Русский"), ("en", "English"))
 QUALITY = (
+    ("parakeet", "Parakeet (тест)", "Модель из Re Voice: быстрая, язык определяет сама"),
     ("base", "Быстрое", "Работает быстро и мало грузит компьютер, но чаще ошибается (модель base)"),
     ("small", "Сбалансированное", "Золотая середина между скоростью и качеством (модель small)"),
     ("medium", "Точное", "Лучшее качество, но медленнее и сильнее грузит компьютер (модель medium)"),
@@ -49,8 +52,52 @@ def model_source(size):
     return str(local) if (local / "model.bin").exists() else size
 
 
+def parakeet_dir():
+    for d in (BASE_DIR / "models" / PARAKEET,
+              Path.home() / ".local" / "share" / "re-voice" / "models" / PARAKEET):
+        if (d / "encoder.int8.onnx").exists():
+            return d
+    return None
+
+
+def load_parakeet():
+    d = parakeet_dir()
+    if not d:
+        raise RuntimeError("Нет модели Parakeet: один раз запусти Re Voice, она скачается")
+    import sherpa_onnx
+    return sherpa_onnx.OfflineRecognizer.from_transducer(
+        encoder=str(d / "encoder.int8.onnx"), decoder=str(d / "decoder.int8.onnx"),
+        joiner=str(d / "joiner.int8.onnx"), tokens=str(d / "tokens.txt"),
+        num_threads=max(2, (os.cpu_count() or 8) // 2), sample_rate=SAMPLE_RATE,
+        feature_dim=128, decoding_method="greedy_search", model_type="nemo_transducer")
+
+
+def quiet_chunks(audio, window=15 * SAMPLE_RATE, block=1600):
+    """Границы кусков по 12-18 с, разрез в самом тихом месте."""
+    i = 0
+    while len(audio) - i > window + 5 * SAMPLE_RATE:
+        lo, hi = i + window - 3 * SAMPLE_RATE, i + window + 3 * SAMPLE_RATE
+        n = (hi - lo) // block
+        rms = (audio[lo:lo + n * block].reshape(n, block) ** 2).mean(axis=1)
+        cut = lo + int(rms.argmin()) * block
+        yield i, cut
+        i = cut
+    yield i, len(audio)
+
+
+def guess_language(text):
+    """Parakeet не сообщает язык, а переводу он нужен."""
+    if re.search("[а-яё]", text, re.I):
+        return "ru"
+    if re.search(r"[äöüß]|\b(und|ich|nicht|ist|das|der|die)\b", text, re.I):
+        return "de"
+    return "en"
+
+
 def model_cached(size):
     """Лежит ли модель на диске (рядом с программой или в кэше Hugging Face)."""
+    if size == "parakeet":
+        return parakeet_dir() is not None
     if (BASE_DIR / "models" / size / "model.bin").exists():
         return True
     hub = os.environ.get("HF_HUB_CACHE") or os.path.join(
@@ -120,7 +167,10 @@ class Engine:
 
     def model(self, size):
         with self._lock:
-            if self._model is None or self._size != size:
+            if size == "parakeet":
+                if self._model is None or self._size != size:
+                    self._model, self._size = load_parakeet(), size
+            elif self._model is None or self._size != size:
                 from faster_whisper import WhisperModel
                 self._model = WhisperModel(model_source(size), device="cpu", compute_type="int8")
                 self._size = size
@@ -136,6 +186,8 @@ class Engine:
         safe, cleanup = ascii_safe_path(path)
         try:
             audio = load_audio(safe)
+            if size == "parakeet":
+                return self._parakeet(model, audio, lang, lines, on_progress, cancelled)
             lang_arg = None if lang == "auto" else lang
             segments, info = model.transcribe(
                 audio, language=lang_arg, vad_filter=True, beam_size=5,
@@ -154,6 +206,26 @@ class Engine:
             return sep.join(parts), detected
         finally:
             cleanup()
+
+
+    def _parakeet(self, model, audio, lang, lines, on_progress, cancelled):
+        if isinstance(audio, str):
+            raise RuntimeError("для Parakeet нужен ffmpeg")
+        parts = []
+        for start, end in quiet_chunks(audio):
+            if cancelled():
+                raise Cancelled()
+            stream = model.create_stream()
+            stream.accept_waveform(SAMPLE_RATE, audio[start:end])
+            model.decode_stream(stream)
+            t = stream.result.text.strip()
+            if t and lines:
+                t = re.sub(r"(?<=[.!?…]) +", "\n", t)
+            if t:
+                parts.append(t)
+            on_progress(end / max(len(audio), 1), t)
+        text = ("\n" if lines else " ").join(parts)
+        return text, guess_language(text) if lang == "auto" else lang
 
 
 # ---------- перевод ----------

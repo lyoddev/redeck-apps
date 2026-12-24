@@ -35,8 +35,8 @@ def build_parser():
                    help="файл или папка (с «/» на конце); без него или с «-» текст идёт в терминал")
     p.add_argument("--lang", default="ru", choices=("ru", "en", "de", "auto"),
                    help="язык записи (по умолчанию ru)")
-    p.add_argument("--model", default="small", choices=("base", "small", "medium"),
-                   help="качество: base быстро, medium точно (по умолчанию small)")
+    p.add_argument("--model", default="small", choices=("base", "small", "medium", "parakeet"),
+                   help="качество: base быстро, medium точно, parakeet из Re Voice (по умолчанию small)")
     p.add_argument("--translate", nargs="?", const="auto", choices=("auto", "ru", "en"),
                    metavar="ЯЗЫК", help="перевести (auto, ru или en); результатом станет перевод")
     p.add_argument("--lines", action="store_true", help="каждая фраза с новой строки")
